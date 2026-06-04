@@ -1,28 +1,24 @@
-// 错误处理中间件
+// 更新的错误处理中间件
+const logger = require('./logger');
+const ResponseHandler = require('./response');
+const { AppError } = require('./errors');
+
 const errorHandler = (err, req, res, next) => {
-  console.error('Error:', err);
-  
-  // 默认错误信息
-  let statusCode = err.statusCode || 500;
-  let message = err.message || '服务器内部错误';
-  
-  // 特定错误处理
-  if (err.name === 'ValidationError') {
-    statusCode = 400;
-    message = '数据验证失败';
-  } else if (err.name === 'NotFoundError') {
-    statusCode = 404;
-    message = '资源未找到';
-  } else if (err.name === 'UnauthorizedError') {
-    statusCode = 401;
-    message = '未授权';
-  }
-  
-  res.status(statusCode).json({
-    success: false,
-    error: message,
-    timestamp: new Date().toISOString()
+  // 记录错误
+  logger.error('API Error', {
+    message: err.message,
+    statusCode: err.statusCode || 500,
+    path: req.path,
+    method: req.method,
+    stack: err.stack
   });
+
+  // 设置状态码
+  const statusCode = err.statusCode || 500;
+  const message = err.message || '服务器内部错误';
+
+  // 返回错误响应
+  ResponseHandler.error(res, message, statusCode, err.errors || null);
 };
 
 const asyncHandler = (fn) => {

@@ -1,7 +1,11 @@
 const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
-require('dotenv').config();
+const config = require('./config');
+const logger = require('./utils/logger');
+const RateLimiter = require('./middleware/rateLimiter');
+const { performanceMonitor } = require('./middleware/performance');
+const { requestLogger } = require('./middleware/logger');
 
 // Routes
 const petRoutes = require('./routes/pets');
@@ -10,114 +14,94 @@ const authRoutes = require('./routes/auth');
 const medicalRecordsRoutes = require('./routes/medicalRecords');
 const servicesRoutes = require('./routes/services');
 const appointmentsRoutes = require('./routes/appointments');
+const analyticsRoutes = require('./routes/analytics');
+const systemRoutes = require('./routes/system');
 const { errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = config.server.port;
 
-// Middleware
-app.use(cors());
+// ==================== 中间件 ====================
+
+// CORS
+app.use(cors(config.cors));
+
+// 请求体解析
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
-// Request logging middleware
-app.use((req, res, next) => {
-  console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
-  next();
-});
+// 速率限制
+const rateLimiter = new RateLimiter(
+  config.rateLimit.windowMs,
+  config.rateLimit.max
+);
+app.use('/api/', rateLimiter.middleware());
 
-// Routes
+// 性能监控
+app.use(performanceMonitor);
+
+// 请求日志
+app.use(requestLogger);
+
+// ==================== 路由 ====================
+
+// 系统路由
+app.use('/api/system', systemRoutes);
+
+// 业务路由
 app.use('/api/auth', authRoutes);
 app.use('/api/pets', petRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/medical-records', medicalRecordsRoutes);
 app.use('/api/services', servicesRoutes);
 app.use('/api/appointments', appointmentsRoutes);
+app.use('/api/analytics', analyticsRoutes);
 
-// Health check endpoint
+// 快捷方式
 app.get('/api/health', (req, res) => {
-  res.status(200).json({
+  res.json({
     status: 'OK',
     timestamp: new Date().toISOString(),
     version: '2.0.0'
   });
 });
 
-// API documentation endpoint
 app.get('/api/docs', (req, res) => {
-  res.status(200).json({
-    version: '2.0.0',
-    description: 'Pet Mini API - Full featured pet management system',
-    endpoints: {
-      auth: {
-        login: 'POST /api/auth/login',
-        register: 'POST /api/auth/register',
-        refreshToken: 'POST /api/auth/refresh'
-      },
-      pets: {
-        getAll: 'GET /api/pets',
-        getById: 'GET /api/pets/:id',
-        getByOwner: 'GET /api/pets/owner/:owner_id',
-        create: 'POST /api/pets',
-        update: 'PUT /api/pets/:id',
-        delete: 'DELETE /api/pets/:id'
-      },
-      users: {
-        getAll: 'GET /api/users',
-        getById: 'GET /api/users/:id',
-        getByEmail: 'GET /api/users/email/:email',
-        create: 'POST /api/users',
-        update: 'PUT /api/users/:id',
-        delete: 'DELETE /api/users/:id'
-      },
-      medicalRecords: {
-        getByPet: 'GET /api/medical-records/pet/:pet_id',
-        getById: 'GET /api/medical-records/:id',
-        create: 'POST /api/medical-records',
-        update: 'PUT /api/medical-records/:id',
-        delete: 'DELETE /api/medical-records/:id',
-        requiresAuth: true
-      },
-      services: {
-        getAll: 'GET /api/services',
-        getById: 'GET /api/services/:id',
-        create: 'POST /api/services',
-        update: 'PUT /api/services/:id',
-        delete: 'DELETE /api/services/:id'
-      },
-      appointments: {
-        getAll: 'GET /api/appointments',
-        getById: 'GET /api/appointments/:id',
-        create: 'POST /api/appointments',
-        update: 'PUT /api/appointments/:id',
-        delete: 'DELETE /api/appointments/:id',
-        requiresAuth: true,
-        queryParams: {
-          status: 'Filter by appointment status',
-          user_id: 'Filter by user ID',
-          pet_id: 'Filter by pet ID',
-          limit: 'Pagination limit (default: 50)',
-          offset: 'Pagination offset (default: 0)'
-        }
-      }
-    }
+  res.redirect('/api/system/docs');
+});
+
+// 404 处理
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: '请求的路由不存在',
+    path: req.path,
+    method: req.method
   });
 });
 
-// 404 handler
-app.use((req, res) => {
-  res.status(404).json({ error: 'Route not found' });
-});
-
-// Error handler
+// 错误处理
 app.use(errorHandler);
 
-// Start server
+// ==================== 启动服务器 ====================
+
 app.listen(PORT, () => {
-  console.log(`🐾 Pet Mini API server running on port ${PORT}`);
-  console.log(`📚 Documentation available at http://localhost:${PORT}/api/docs`);
-  console.log(`🏥 Health check at http://localhost:${PORT}/api/health`);
-  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+  logger.info('🐾 服务器启动成功', {
+    port: PORT,
+    environment: config.server.env,
+    nodeVersion: process.version
+  });
+  
+  console.log('\n═══════════════════════════════════════');
+  console.log('🐾 宠物管理 API 服务器');
+  console.log('═══════════════════════════════════════');
+  console.log(`📍 服务器地址: http://localhost:${PORT}`);
+  console.log(`📚 API 文档: http://localhost:${PORT}/api/docs`);
+  console.log(`🏥 健康检查: http://localhost:${PORT}/api/health`);
+  console.log(`📊 系统信息: http://localhost:${PORT}/api/system/info`);
+  console.log(`📈 统计数据: http://localhost:${PORT}/api/analytics/stats`);
+  console.log(`🌍 环境: ${config.server.env}`);
+  console.log('═══════════════════════════════════════\n');
 });
 
 module.exports = app;
